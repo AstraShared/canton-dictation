@@ -95,7 +95,6 @@ rm -f "${BUNDLED_PY_ROOT}/lib/python3.12/EXTERNALLY-MANAGED"
 uv pip install \
     --python "${BUNDLED_PY_ROOT}/bin/python3" \
     --break-system-packages \
-    --no-cache-dir \
     -r "${ROOT_DIR}/worker/requirements.txt"
 
 # Trim unneeded stdlib test/GUI suites and bytecode caches to keep DMG compact
