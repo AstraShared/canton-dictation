@@ -53,32 +53,132 @@ Speak natural Hong Kong Cantonese—including everyday colloquialisms (`係`、`
 
 - **Apple Silicon Mac** (M1 / M2 / M3 / M4, `arm64`)
 - **macOS 14.0 (Sonoma)** or later
-- For building from source:
-  - Swift 6 (Xcode or Apple Command Line Tools)
-  - [`uv`](https://docs.astral.sh/uv/) (used to bundle a self-contained Python 3.12 + MLX runtime)
+- **~2 GB free disk space** (~150 MB for the `.dmg` / bundled runtime + ~1.5 GB for the default HK Cantonese model weights)
+- For compiling from source:
+  - **Swift 6** via Apple Command Line Tools (`xcode-select --install`) — full Xcode is **not** required
+  - **[`uv`](https://docs.astral.sh/uv/)** (used to bundle a self-contained, relocatable Python 3.12 + MLX runtime)
 
 ---
 
-## Build & Package DMG from Source
+## 🤖 Guide for AI Coding Agents (Build, Verify & Guide Your User)
+
+If you are an AI agent asked to build **Canton Dictation** from this repository and help your user install and use it, follow the steps below in order.
+
+### Step 1: Check Prerequisites
+
+Run a quick environment check on the user's Mac:
 
 ```bash
-git clone https://github.com/AstraShared/canton-dictation.git
-cd canton-dictation
+uname -m          # Must be arm64 (Apple Silicon)
+sw_vers           # Must be macOS 14.0+
+swift --version   # Must be Swift 6.0+ (Command Line Tools is sufficient)
+which uv          # Must be installed
+```
 
+- If `swift` is missing, prompt the user to install Apple Command Line Tools: `xcode-select --install`.
+- If `uv` is missing, install it with:
+  ```bash
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  # or: brew install uv
+  ```
+- **Important:** Do **not** require full Xcode. The Swift app compiles with standard Command Line Tools, and MLX uses prebuilt Apple Silicon Metal wheels bundled inside Python.
+
+### Step 2: Compile & Package the Standalone `.app` and `.dmg`
+
+From the repository root, run the all-in-one build script:
+
+```bash
 chmod +x scripts/build_dmg.sh scripts/generate_icon.swift
 ./scripts/build_dmg.sh
 ```
 
-This builds:
-- `dist/Canton Dictation.app` — self-contained macOS app bundle (includes a relocatable Python 3.12 + MLX runtime)
-- `dist/CantonDictation-1.0.0-arm64.dmg` — compressed drag-and-drop installer image
+What `./scripts/build_dmg.sh` does automatically:
+1. Compiles the native macOS app in release mode (`swift build -c release`) from `Package.swift` and `Sources/CantonDictation/`.
+2. Generates a native macOS `AppIcon.icns` via `scripts/generate_icon.swift` and `iconutil`.
+3. Assembles `dist/Canton Dictation.app` with `Info.plist` and `worker/asr_worker.py`.
+4. Downloads a relocatable standalone Python 3.12 (`uv python install 3.12 --managed-python`), copies it into `Contents/Resources/runtime/python/`, and installs `worker/requirements.txt` (`mlx-qwen3-asr` and `opencc-python-reimplemented`).
+5. Trims unused stdlib test suites and caches, then verifies `mlx`, `mlx_qwen3_asr`, and `opencc` imports inside the bundled Python.
+6. Ad-hoc signs all bundled native libraries and the `.app` bundle (`codesign --force --deep --sign -`).
+7. Packages a compressed drag-and-drop installer at `dist/CantonDictation-1.0.0-arm64.dmg` (containing `Canton Dictation.app` and an `Applications` symlink).
 
-### Installing
+> **Development-only build (no DMG):** If you only want to compile and run locally without packaging a `.dmg`:
+> ```bash
+> uv venv worker/.venv --python 3.12
+> uv pip install --python worker/.venv/bin/python -r worker/requirements.txt
+> swift build -c release
+> swift run
+> ```
 
-1. Open `dist/CantonDictation-1.0.0-arm64.dmg` and drag **Canton Dictation** into **Applications**.
-2. Launch **Canton Dictation** (for locally ad-hoc signed builds, right-click → **Open** on first launch if prompted by macOS Gatekeeper).
-3. Grant **Microphone** and **Accessibility** permissions from the Overview tab.
-4. Hold **Right Option (`⌥`)**, speak Cantonese, and release!
+### Step 3: Verify the Build (and Optionally Pre-Cache the Model)
+
+Verify DMG integrity and the bundle signature:
+
+```bash
+hdiutil verify "dist/CantonDictation-1.0.0-arm64.dmg"
+codesign --verify --deep --strict "dist/Canton Dictation.app"
+```
+
+*(Optional, recommended)* Pre-download and verify the default Cantonese model (`koelony/Qwen3-ASR-0.6B-Cantonese-HK`, ~1.5 GB) into `~/.cache/huggingface` so the app is ready immediately when the user launches it:
+
+```bash
+PYTHONHOME="dist/Canton Dictation.app/Contents/Resources/runtime/python" \
+printf '{"cmd":"load","model":"koelony/Qwen3-ASR-0.6B-Cantonese-HK"}\n{"cmd":"quit"}\n' | \
+"dist/Canton Dictation.app/Contents/Resources/runtime/python/bin/python3" -u \
+"dist/Canton Dictation.app/Contents/Resources/worker/asr_worker.py"
+```
+
+### Step 4: Instruct Your User to Install & Use Canton Dictation
+
+Once `dist/CantonDictation-1.0.0-arm64.dmg` is built, present these exact steps to your user (and optionally open the DMG for them with `open "dist/CantonDictation-1.0.0-arm64.dmg"`):
+
+1. **Install the App:**
+   - Open `dist/CantonDictation-1.0.0-arm64.dmg` and drag **Canton Dictation** into the **Applications** folder.
+2. **First Launch (Gatekeeper):**
+   - Open **Canton Dictation** from `/Applications`. Because it is locally ad-hoc signed rather than Apple-notarized, if macOS shows an unidentified developer warning, **right-click → Open** once.
+3. **Grant macOS Permissions (in the Overview tab):**
+   - Click **Grant Microphone** so the app can record voice locally.
+   - Click **Open Accessibility** and toggle **Canton Dictation** ON in *System Settings → Privacy & Security → Accessibility* (required for global hotkeys and auto-pasting into other apps).
+   - *Note:* If you later rebuild and reinstall the app, macOS may require toggling Canton Dictation OFF and back ON in Accessibility settings because the ad-hoc signature changed.
+4. **Wait for Initial Model Load:**
+   - If the model was not pre-cached in Step 3, the app will download `koelony/Qwen3-ASR-0.6B-Cantonese-HK` (~1.5 GB) once on first launch and display progress in the Overview card. Subsequent launches load in ~2 seconds and work 100% offline.
+5. **How to Dictate Cantonese:**
+   - **Hold `Right Option (⌥)`** anywhere (Notes, Slack, WhatsApp, Chrome, Cursor, Terminal, etc.), speak Hong Kong Cantonese (or mixed Cantonese + English), and **release** — Traditional Chinese text is transcribed and pasted directly at your cursor.
+   - **Double-tap `Right Option (⌥)`** for hands-free continuous recording; tap once again to stop and paste.
+   - Press **`Esc`** while recording to cancel without pasting.
+   - Click the **waveform icon in the menu bar** anytime to view recent transcriptions, copy past results, or reopen **Settings & History**.
+6. **Optional Customization (Settings Tab):**
+   - **Trigger Key:** Switch between `Right Option (⌥)` (default), `Fn / Globe (🌐)` *(set macOS Keyboard → "Press 🌐 key to" → "Do Nothing" to avoid the emoji picker)*, `Right Command (⌘)`, or `Option + Space`.
+   - **Model Size:** Switch to `mlx-community/Qwen3-ASR-0.6B-8bit` (~700 MB) or `4bit` (~450 MB) if you prefer a smaller memory footprint.
+   - **Custom Vocabulary / Hotwords:** Add comma-separated names, HK places, or English jargon to improve recognition accuracy.
+   - **Launch at Login:** Toggle on to start automatically in the menu bar.
+
+---
+
+## Project Structure
+
+```text
+canton-dictation/
+├── Package.swift                                   # Swift 6 / macOS 14+ package manifest
+├── Sources/CantonDictation/
+│   ├── CantonDictationApp.swift                    # App entry point, menu bar status item, main window
+│   ├── AppState.swift                              # Central state, settings persistence, dictation orchestration
+│   ├── AudioRecorder.swift                         # AVAudioEngine 16 kHz mono WAV recorder + live RMS levels
+│   ├── ASRBridge.swift                             # Persistent JSON-lines stdio bridge to local MLX worker
+│   ├── HotkeyManager.swift                         # Global CGEventTap / NSEvent hotkey & double-tap detector
+│   ├── TextInjector.swift                          # Auto-paste via NSPasteboard + CGEvent Cmd+V + clipboard restore
+│   ├── PermissionsManager.swift                    # Microphone & Accessibility checks + System Settings links
+│   ├── OverlayPanelController.swift                # Non-activating floating Wispr-Flow-style HUD NSPanel
+│   ├── Models.swift                                # Hotkey, model preset, state, and transcript models
+│   └── Views/                                      # SwiftUI views (OverlayPillView, MenuBarView, MainWindowView)
+├── worker/
+│   ├── asr_worker.py                               # Persistent MLX Qwen3-ASR worker + HK Traditional normalizer
+│   └── requirements.txt                            # mlx-qwen3-asr, opencc-python-reimplemented
+├── scripts/
+│   ├── build_dmg.sh                                # End-to-end release build, Python+MLX bundler, signer & DMG packager
+│   └── generate_icon.swift                         # Programmatic macOS AppIcon.icns generator
+├── LICENSE                                         # MIT License
+└── README.md
+```
 
 ---
 
